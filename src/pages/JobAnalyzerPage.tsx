@@ -65,9 +65,9 @@ export function JobAnalyzerPage() {
         setJobRole(localResult.job_role);
         setExtracted(localResult.required_skills);
         if (localResult.required_skills.length === 0) {
-          setError('No standard IT skills were detected in this text. Try pasting the full job requirements section, or add a valid AIza... Gemini API key.');
+          setError('No standard IT skills were detected in this text. Try pasting the full job requirements section.');
         } else {
-          setError('Gemini API key is invalid/unavailable — extracted dynamically using built-in skill parser. Add a valid AIza... Gemini API key for full AI analysis.');
+          setError('Live AI temporarily unavailable — extracted dynamically using built-in skill parser.');
         }
       }
     } finally {

@@ -90,7 +90,7 @@ export function RoadmapPage() {
         generatedTasks = data.tasks || [];
       } catch (err: any) {
         console.warn('Using dynamic local roadmap fallback:', err.message);
-        setError('Gemini API key is invalid/unavailable — generated roadmap from your actual skill gaps. Add a valid AIza... Gemini API key for full AI coaching.');
+        setError('Live AI temporarily unavailable — generated roadmap from your actual skill gaps.');
         generatedTasks = localGenerateRoadmap(role.title, gaps, studyHours).tasks.map((t) => ({
           ...t,
           is_completed: false,

@@ -57,9 +57,9 @@ export function CVAnalyzerPage() {
         const localResult = localAnalyzeCV(text);
         setSkills(localResult.skills.map((s) => ({ ...s, confirmed: true })));
         if (localResult.skills.length === 0) {
-          setError('No technical skills were detected in this text. Mention the languages/tools you used, or add a valid AIza... Gemini API key.');
+          setError('No technical skills were detected in this text. Mention the languages/tools you used.');
         } else {
-          setError('Gemini API key is invalid/unavailable — extracted dynamically from your text. Add a valid AIza... Gemini API key for deeper AI analysis.');
+          setError('Live AI temporarily unavailable — extracted dynamically from your text.');
         }
       }
     } finally {
