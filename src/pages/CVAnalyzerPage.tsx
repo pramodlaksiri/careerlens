@@ -4,6 +4,7 @@ import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
 import { PageHeader } from '../components/PageHeader';
 import { directAnalyzeCV } from '../lib/gemini';
+import { localAnalyzeCV } from '../utils/localAnalyzer';
 
 
 interface FoundSkill {
@@ -52,15 +53,14 @@ export function CVAnalyzerPage() {
         if (fnError) throw fnError;
         setSkills((data.skills || []).map((s: any) => ({ ...s, confirmed: true })));
       } catch (err: any) {
-        console.warn('Edge function not available, using demo:', err.message);
-        setSkills([
-          { name: 'Java', evidence: 'Used for Student Management System backend', suggested_level: 3, confirmed: true },
-          { name: 'SQL & Databases', evidence: 'MySQL database with JDBC', suggested_level: 2, confirmed: true },
-          { name: 'HTML & CSS', evidence: 'Frontend of web application', suggested_level: 2, confirmed: true },
-          { name: 'Git & GitHub', evidence: 'Used for version control', suggested_level: 2, confirmed: true },
-          { name: 'Python', evidence: 'Data analysis script with CSV processing', suggested_level: 2, confirmed: true },
-        ]);
-        setError('Showing demo extraction result. (Configure Gemini API key for live AI extraction).');
+        console.warn('Using smart local CV analyzer fallback:', err.message);
+        const localResult = localAnalyzeCV(text);
+        setSkills(localResult.skills.map((s) => ({ ...s, confirmed: true })));
+        if (localResult.skills.length === 0) {
+          setError('No technical skills were detected in this text. Mention the languages/tools you used, or add a valid AIza... Gemini API key.');
+        } else {
+          setError('Gemini API key is invalid/unavailable — extracted dynamically from your text. Add a valid AIza... Gemini API key for deeper AI analysis.');
+        }
       }
     } finally {
       setLoading(false);

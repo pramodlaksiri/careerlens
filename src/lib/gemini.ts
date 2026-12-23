@@ -5,30 +5,41 @@ export async function callGemini(prompt: string) {
     throw new Error('Gemini API key is not configured.');
   }
 
-  // Try gemini-1.5-flash or gemini-2.0-flash
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_API_KEY}`;
-  
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.2,
-        maxOutputTokens: 2048,
-      },
-    }),
-  });
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  let lastError = 'Gemini API request failed.';
 
-  if (!response.ok) {
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`;
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens: 2048,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+      const cleaned = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
+      return JSON.parse(cleaned);
+    }
+
     const errText = await response.text();
-    throw new Error(`Gemini API error (${response.status}): ${errText}`);
+    lastError = `Gemini API error (${response.status}): ${errText}`;
+    // If API key itself is invalid/unauthorized, no need to retry other models
+    if (response.status === 401 || response.status === 403) {
+      break;
+    }
   }
 
-  const data = await response.json();
-  const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-  const cleaned = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
-  return JSON.parse(cleaned);
+  throw new Error(lastError);
 }
 
 export async function directAnalyzeJob(text: string) {

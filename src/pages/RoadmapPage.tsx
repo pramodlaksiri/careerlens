@@ -5,6 +5,7 @@ import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
 import { PageHeader } from '../components/PageHeader';
 import { directGenerateRoadmap } from '../lib/gemini';
+import { localGenerateRoadmap } from '../utils/localAnalyzer';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { CAREER_ROLES } from '../lib/careerData';
 
@@ -15,17 +16,6 @@ interface RoadmapTask {
   description: string;
   is_completed: boolean;
 }
-
-const DEMO_ROADMAP: RoadmapTask[] = [
-  { week: 1, title: 'Git & GitHub Fundamentals', description: 'Learn repositories, branches, commits and pull requests. Upload an existing project to GitHub. Practice daily commits.', is_completed: false },
-  { week: 1, title: 'Set up development environment', description: 'Install VS Code, Java JDK, Maven. Create a simple Hello World Spring Boot project.', is_completed: false },
-  { week: 2, title: 'REST API Development with Spring Boot', description: 'Learn HTTP methods (GET, POST, PUT, DELETE). Build CRUD endpoints for a Student API. Test all endpoints with Postman.', is_completed: false },
-  { week: 2, title: 'API Security Basics', description: 'Add basic authentication to your API. Understand what JWT tokens are and how they work.', is_completed: false },
-  { week: 3, title: 'Unit Testing with JUnit', description: 'Write JUnit tests for your API service layer. Learn Mockito for mocking dependencies. Aim for 70%+ code coverage.', is_completed: false },
-  { week: 3, title: 'Integration Testing', description: 'Write integration tests for your REST endpoints using MockMvc. Test success and failure scenarios.', is_completed: false },
-  { week: 4, title: 'React Frontend Basics', description: 'Learn React components, useState, useEffect hooks. Build a simple UI that calls your Spring Boot API.', is_completed: false },
-  { week: 4, title: 'Full-Stack Project', description: 'Connect React frontend to Spring Boot backend. Push everything to GitHub. Add this as a full-stack project on your CV.', is_completed: false },
-];
 
 export function RoadmapPage() {
   const { user } = useAuth();
@@ -99,9 +89,12 @@ export function RoadmapPage() {
         if (fnError) throw fnError;
         generatedTasks = data.tasks || [];
       } catch (err: any) {
-        console.warn('Using demo roadmap:', err.message);
-        setError('Showing a demo roadmap — configure Gemini API to get a live personalized plan.');
-        generatedTasks = DEMO_ROADMAP;
+        console.warn('Using dynamic local roadmap fallback:', err.message);
+        setError('Gemini API key is invalid/unavailable — generated roadmap from your actual skill gaps. Add a valid AIza... Gemini API key for full AI coaching.');
+        generatedTasks = localGenerateRoadmap(role.title, gaps, studyHours).tasks.map((t) => ({
+          ...t,
+          is_completed: false,
+        }));
       }
     }
 

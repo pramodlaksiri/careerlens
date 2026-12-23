@@ -4,6 +4,7 @@ import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
 import { PageHeader } from '../components/PageHeader';
 import { directAnalyzeJob } from '../lib/gemini';
+import { localAnalyzeJob } from '../utils/localAnalyzer';
 
 interface ExtractedSkill {
   name: string;
@@ -59,19 +60,15 @@ export function JobAnalyzerPage() {
         setJobRole(data.job_role || 'Software Engineer');
         setExtracted(data.required_skills || []);
       } catch (err: any) {
-        console.warn('Fallback to demo data:', err.message);
-        setJobRole('Junior Software Engineer');
-        setExtracted([
-          { name: 'Java / Python', required_level: 3 },
-          { name: 'React', required_level: 2 },
-          { name: 'REST APIs', required_level: 3 },
-          { name: 'SQL & Databases', required_level: 3 },
-          { name: 'Git & GitHub', required_level: 3 },
-          { name: 'Unit Testing', required_level: 2 },
-          { name: 'Problem Solving', required_level: 4 },
-          { name: 'Agile / Scrum', required_level: 2 },
-        ]);
-        setError('Showing demo extraction. (Configure Gemini API key for live AI extraction).');
+        console.warn('Using smart local JD analyzer fallback:', err.message);
+        const localResult = localAnalyzeJob(jdText);
+        setJobRole(localResult.job_role);
+        setExtracted(localResult.required_skills);
+        if (localResult.required_skills.length === 0) {
+          setError('No standard IT skills were detected in this text. Try pasting the full job requirements section, or add a valid AIza... Gemini API key.');
+        } else {
+          setError('Gemini API key is invalid/unavailable — extracted dynamically using built-in skill parser. Add a valid AIza... Gemini API key for full AI analysis.');
+        }
       }
     } finally {
       setLoading(false);
