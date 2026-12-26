@@ -8,6 +8,7 @@ import { directGenerateRoadmap } from '../lib/gemini';
 import { localGenerateRoadmap } from '../utils/localAnalyzer';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { CAREER_ROLES } from '../lib/careerData';
+import { findStudentSkillLevel } from '../utils/gapCalculator';
 
 interface RoadmapTask {
   id?: string;
@@ -17,33 +18,66 @@ interface RoadmapTask {
   is_completed: boolean;
 }
 
+interface SavedJobDescription {
+  id: string;
+  job_role: string;
+  extracted_skills: { name: string; required_level: number }[];
+}
+
 export function RoadmapPage() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
-  const roleId = searchParams.get('role') || CAREER_ROLES[0].id;
+  const roleParam = searchParams.get('role');
+  const jobParam = searchParams.get('job');
+  const initialTarget = jobParam
+    ? `job:${jobParam}`
+    : `role:${roleParam || CAREER_ROLES[0].id}`;
+
   const [generating, setGenerating] = useState(false);
   const [tasks, setTasks] = useState<RoadmapTask[]>([]);
+  const [savedJobs, setSavedJobs] = useState<SavedJobDescription[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [studyHours, setStudyHours] = useState(10);
-  const [selectedRoleId, setSelectedRoleId] = useState(roleId);
+  const [selectedTarget, setSelectedTarget] = useState(initialTarget);
 
-  const role = CAREER_ROLES.find((r) => r.id === selectedRoleId) || CAREER_ROLES[0];
+  const isCustomJob = selectedTarget.startsWith('job:');
+  const targetId = selectedTarget.replace(/^(role|job):/, '');
+  const roleObj = !isCustomJob
+    ? CAREER_ROLES.find((r) => r.id === targetId) || CAREER_ROLES[0]
+    : null;
+  const jobObj = isCustomJob
+    ? savedJobs.find((j) => j.id === targetId) || null
+    : null;
+  const targetTitle = jobObj?.job_role || roleObj?.title || 'Software Engineer';
+  const storageKey = isCustomJob ? selectedTarget : targetId;
+
   const weeks = [...new Set(tasks.map((t) => t.week))].sort((a, b) => a - b);
   const completedCount = tasks.filter((t) => t.is_completed).length;
 
   useEffect(() => {
+    let active = true;
     async function loadExisting() {
       if (!user) return;
       setLoading(true);
-      const { data } = await supabase
-        .from('learning_roadmaps')
-        .select('id')
-        .eq('student_id', user.id)
-        .eq('career_role_id', selectedRoleId)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const [{ data }, { data: jobsData }] = await Promise.all([
+        supabase
+          .from('learning_roadmaps')
+          .select('id')
+          .eq('student_id', user.id)
+          .eq('career_role_id', storageKey)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from('job_descriptions')
+          .select('id, job_role, extracted_skills')
+          .eq('student_id', user.id)
+          .order('created_at', { ascending: false }),
+      ]);
+
+      if (!active) return;
+      setSavedJobs((jobsData as SavedJobDescription[]) || []);
 
       if (data?.id) {
         const { data: taskData } = await supabase
@@ -55,7 +89,10 @@ export function RoadmapPage() {
       setLoading(false);
     }
     loadExisting();
-  }, [user, selectedRoleId]);
+    return () => {
+      active = false;
+    };
+  }, [user?.id, storageKey]);
 
   const generateRoadmap = async () => {
     if (!user) return;
@@ -67,14 +104,18 @@ export function RoadmapPage() {
     const skillMap: Record<string, number> = {};
     (studentSkills || []).forEach((s: any) => { skillMap[s.skill_name] = s.level; });
 
-    const gaps = role.required_skills
-      .map((req) => ({ name: req.name, gap: req.required_level - (skillMap[req.name] || 0) }))
+    const requiredSkills = isCustomJob
+      ? jobObj?.extracted_skills || []
+      : roleObj?.required_skills || [];
+
+    const gaps = requiredSkills
+      .map((req) => ({ name: req.name, gap: req.required_level - findStudentSkillLevel(skillMap, req.name) }))
       .filter((g) => g.gap > 0)
       .sort((a, b) => b.gap - a.gap);
 
     let generatedTasks: Omit<RoadmapTask, 'id'>[] = [];
     try {
-      const geminiResult = await directGenerateRoadmap(role.title, gaps, studyHours);
+      const geminiResult = await directGenerateRoadmap(targetTitle, gaps, studyHours);
       if (geminiResult && geminiResult.tasks) {
         generatedTasks = geminiResult.tasks;
       } else {
@@ -84,14 +125,14 @@ export function RoadmapPage() {
       console.warn('Direct Gemini call fallback, trying edge function:', aiErr);
       try {
         const { data, error: fnError } = await supabase.functions.invoke('generate-roadmap', {
-          body: { role: role.title, gaps, study_hours_per_week: studyHours },
+          body: { role: targetTitle, gaps, study_hours_per_week: studyHours },
         });
         if (fnError) throw fnError;
         generatedTasks = data.tasks || [];
       } catch (err: any) {
         console.warn('Using dynamic local roadmap fallback:', err.message);
         setError('Live AI temporarily unavailable — generated roadmap from your actual skill gaps.');
-        generatedTasks = localGenerateRoadmap(role.title, gaps, studyHours).tasks.map((t) => ({
+        generatedTasks = localGenerateRoadmap(targetTitle, gaps, studyHours).tasks.map((t) => ({
           ...t,
           is_completed: false,
         }));
@@ -100,15 +141,15 @@ export function RoadmapPage() {
 
     // Delete old roadmaps for this role and save new one
     const { data: existing } = await supabase.from('learning_roadmaps')
-      .select('id').eq('student_id', user.id).eq('career_role_id', selectedRoleId);
+      .select('id').eq('student_id', user.id).eq('career_role_id', storageKey);
     if (existing && existing.length > 0) {
-      await supabase.from('learning_roadmaps').delete().eq('student_id', user.id).eq('career_role_id', selectedRoleId);
+      await supabase.from('learning_roadmaps').delete().eq('student_id', user.id).eq('career_role_id', storageKey);
     }
 
     const { data: roadmap } = await supabase.from('learning_roadmaps').insert({
       student_id: user.id,
-      career_role_id: selectedRoleId,
-      title: `${role.title} Roadmap`,
+      career_role_id: storageKey,
+      title: `${targetTitle} Roadmap`,
     }).select().single();
 
     if (roadmap) {
@@ -135,7 +176,7 @@ export function RoadmapPage() {
     <div>
       <PageHeader
         title="My Learning Roadmap"
-        subtitle={`Personalized AI learning plan for becoming a ${role.title}`}
+        subtitle={`Personalized AI learning plan for becoming a ${targetTitle}`}
       />
 
       {/* Controls */}
@@ -143,8 +184,15 @@ export function RoadmapPage() {
         <div className="flex flex-wrap items-end gap-4">
           <div>
             <label className="label">Target Role</label>
-            <select value={selectedRoleId} onChange={(e) => setSelectedRoleId(e.target.value)} className="input w-auto">
-              {CAREER_ROLES.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
+            <select value={selectedTarget} onChange={(e) => setSelectedTarget(e.target.value)} className="input w-auto">
+              <optgroup label="Career Library Roles">
+                {CAREER_ROLES.map((r) => <option key={r.id} value={`role:${r.id}`}>{r.title}</option>)}
+              </optgroup>
+              {savedJobs.length > 0 && (
+                <optgroup label="My Saved Job Descriptions">
+                  {savedJobs.map((j) => <option key={j.id} value={`job:${j.id}`}>{j.job_role}</option>)}
+                </optgroup>
+              )}
             </select>
           </div>
           <div>

@@ -9,7 +9,14 @@ import { supabase } from '../lib/supabase';
 import { PageHeader } from '../components/PageHeader';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { CAREER_ROLES } from '../lib/careerData';
-import { calculateReadinessScore } from '../utils/gapCalculator';
+import { calculateReadinessScore, findStudentSkillLevel } from '../utils/gapCalculator';
+
+interface SavedJobDescription {
+  id: string;
+  job_role: string;
+  extracted_skills: { name: string; required_level: number }[];
+  created_at: string;
+}
 
 interface SkillGapItem {
   skill_name: string;
@@ -56,44 +63,99 @@ function ReadinessGauge({ score }: { score: number }) {
 export function SkillGapReportPage() {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
-  const roleId = searchParams.get('role');
-  const [selectedRole, setSelectedRole] = useState(roleId || CAREER_ROLES[0].id);
+  const roleParam = searchParams.get('role');
+  const jobParam = searchParams.get('job');
+
+  const initialTarget = jobParam
+    ? `job:${jobParam}`
+    : `role:${roleParam || CAREER_ROLES[0].id}`;
+
+  const [selectedTarget, setSelectedTarget] = useState(initialTarget);
+  const [savedJobs, setSavedJobs] = useState<SavedJobDescription[]>([]);
   const [gaps, setGaps] = useState<SkillGapItem[]>([]);
   const [score, setScore] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [saved, setSaved] = useState(false);
 
-  const role = CAREER_ROLES.find((r) => r.id === selectedRole) || CAREER_ROLES[0];
+  const isCustomJob = selectedTarget.startsWith('job:');
+  const targetId = selectedTarget.replace(/^(role|job):/, '');
+  const selectedRoleObj = !isCustomJob
+    ? CAREER_ROLES.find((r) => r.id === targetId) || CAREER_ROLES[0]
+    : null;
+  const selectedJobObj = isCustomJob
+    ? savedJobs.find((j) => j.id === targetId) || null
+    : null;
 
-  const analyzeGap = async () => {
-    if (!user) return;
-    setLoading(true);
-    setSaved(false);
-    const { data: studentSkills } = await supabase
-      .from('student_skills').select('skill_name, level').eq('student_id', user.id);
-    const skillMap: Record<string, number> = {};
-    (studentSkills || []).forEach((s: any) => { skillMap[s.skill_name] = s.level; });
+  const targetTitle = selectedJobObj?.job_role || selectedRoleObj?.title || 'Software Engineer';
 
-    const gapItems: SkillGapItem[] = role.required_skills.map((req) => {
-      const studentLevel = skillMap[req.name] || 0;
-      const gap = req.required_level - studentLevel;
-      const priority: SkillGapItem['priority'] =
-        gap <= 0 ? 'met' : gap === 1 ? 'low' : gap === 2 ? 'moderate' : 'high';
-      return { skill_name: req.name, student_level: studentLevel, required_level: req.required_level, gap, priority };
-    });
+  useEffect(() => {
+    let active = true;
+    async function loadAndAnalyze() {
+      if (!user) return;
+      setLoading(true);
+      setSaved(false);
 
-    setGaps(gapItems);
-    setScore(calculateReadinessScore(gapItems));
-    setLoading(false);
-  };
+      const [{ data: studentSkills }, { data: jobsData }] = await Promise.all([
+        supabase.from('student_skills').select('skill_name, level').eq('student_id', user.id),
+        supabase
+          .from('job_descriptions')
+          .select('id, job_role, extracted_skills, created_at')
+          .eq('student_id', user.id)
+          .order('created_at', { ascending: false }),
+      ]);
 
-  useEffect(() => { if (user) analyzeGap(); }, [user, selectedRole]);
+      if (!active) return;
+
+      const jobsList = (jobsData as SavedJobDescription[]) || [];
+      setSavedJobs(jobsList);
+
+      const skillMap: Record<string, number> = {};
+      (studentSkills || []).forEach((s: any) => {
+        skillMap[s.skill_name] = s.level;
+      });
+
+      let requiredSkills: { name: string; required_level: number }[] = [];
+      if (selectedTarget.startsWith('job:')) {
+        const jId = selectedTarget.slice(4);
+        const foundJob = jobsList.find((j) => j.id === jId);
+        requiredSkills = foundJob?.extracted_skills || [];
+      } else {
+        const rId = selectedTarget.slice(5);
+        const foundRole = CAREER_ROLES.find((r) => r.id === rId) || CAREER_ROLES[0];
+        requiredSkills = foundRole.required_skills;
+      }
+
+      const gapItems: SkillGapItem[] = requiredSkills.map((req) => {
+        const studentLevel = findStudentSkillLevel(skillMap, req.name);
+        const gap = req.required_level - studentLevel;
+        const priority: SkillGapItem['priority'] =
+          gap <= 0 ? 'met' : gap === 1 ? 'low' : gap === 2 ? 'moderate' : 'high';
+        return {
+          skill_name: req.name,
+          student_level: studentLevel,
+          required_level: req.required_level,
+          gap,
+          priority,
+        };
+      });
+
+      setGaps(gapItems);
+      setScore(calculateReadinessScore(gapItems));
+      setLoading(false);
+    }
+
+    loadAndAnalyze();
+    return () => {
+      active = false;
+    };
+  }, [user?.id, selectedTarget]);
 
   const saveReport = async () => {
     if (!user) return;
     await supabase.from('skill_gap_reports').insert({
       student_id: user.id,
-      career_role_id: selectedRole,
+      career_role_id: isCustomJob ? null : targetId,
+      job_description_id: isCustomJob ? targetId : null,
       readiness_score: score,
       results: gaps,
     });
@@ -115,8 +177,19 @@ export function SkillGapReportPage() {
         subtitle="Compare your current skills against your target career requirements."
         action={
           <div className="flex gap-2">
-            <select value={selectedRole} onChange={(e) => setSelectedRole(e.target.value)} className="input w-auto text-sm">
-              {CAREER_ROLES.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
+            <select value={selectedTarget} onChange={(e) => setSelectedTarget(e.target.value)} className="input w-auto text-sm">
+              <optgroup label="Career Library Roles">
+                {CAREER_ROLES.map((r) => <option key={r.id} value={`role:${r.id}`}>{r.title}</option>)}
+              </optgroup>
+              {savedJobs.length > 0 && (
+                <optgroup label="My Saved Job Descriptions">
+                  {savedJobs.map((j) => (
+                    <option key={j.id} value={`job:${j.id}`}>
+                      {j.job_role || 'Saved Job'}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
             <button onClick={saveReport} disabled={saved} className="btn-primary">
               {saved ? 'Saved ✓' : 'Save Report'}
@@ -138,7 +211,7 @@ export function SkillGapReportPage() {
               <ReadinessGauge score={score} />
             </div>
             <div className="md:col-span-2 card p-5">
-              <h3 className="font-semibold text-gray-900 mb-4">Gap Summary — {role.title}</h3>
+              <h3 className="font-semibold text-gray-900 mb-4">Gap Summary — {targetTitle}</h3>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {(['high','moderate','low','met'] as const).map((p) => {
                   const count = gaps.filter((g) => g.priority === p).length;
@@ -228,7 +301,7 @@ export function SkillGapReportPage() {
             <h3 className="font-semibold mb-1">Ready to close these gaps?</h3>
             <p className="text-emerald-100 text-sm mb-4">Get a personalized AI-generated learning roadmap to fill these skill gaps.</p>
             <Link
-              to={`/roadmap?role=${selectedRole}`}
+              to={isCustomJob ? `/roadmap?job=${targetId}` : `/roadmap?role=${targetId}`}
               className="inline-flex items-center gap-2 bg-white text-emerald-600 px-4 py-2 rounded-lg text-sm font-medium hover:bg-emerald-50 transition-colors"
             >
               Generate My Roadmap →

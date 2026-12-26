@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { FileText, Loader2, CheckCircle, Edit3, AlertCircle } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
@@ -33,6 +34,7 @@ export function JobAnalyzerPage() {
   const [extracted, setExtracted] = useState<ExtractedSkill[] | null>(null);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const [savedJobId, setSavedJobId] = useState<string | null>(null);
 
   const analyzeJD = async () => {
     if (!jdText.trim()) return;
@@ -84,13 +86,23 @@ export function JobAnalyzerPage() {
 
   const saveAnalysis = async () => {
     if (!user || !extracted) return;
-    const { error: dbError } = await supabase.from('job_descriptions').insert({
-      student_id: user.id,
-      raw_text: jdText,
-      job_role: jobRole,
-      extracted_skills: extracted,
-    });
-    if (!dbError) setSaved(true);
+    const { data, error: dbError } = await supabase
+      .from('job_descriptions')
+      .insert({
+        student_id: user.id,
+        raw_text: jdText,
+        job_role: jobRole,
+        extracted_skills: extracted,
+      })
+      .select('id')
+      .single();
+
+    if (dbError) {
+      setError(`Could not save analysis: ${dbError.message}`);
+    } else {
+      setSavedJobId(data?.id || null);
+      setSaved(true);
+    }
   };
 
   return (
@@ -206,9 +218,12 @@ export function JobAnalyzerPage() {
                   {saved ? 'Saved!' : 'Save Analysis'}
                 </button>
                 {saved && (
-                  <a href="/gap-report" className="btn-secondary">
+                  <Link
+                    to={savedJobId ? `/gap-report?job=${savedJobId}` : '/gap-report'}
+                    className="btn-secondary"
+                  >
                     View Gap Report →
-                  </a>
+                  </Link>
                 )}
               </div>
             </>

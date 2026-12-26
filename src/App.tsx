@@ -11,6 +11,7 @@ import { JobAnalyzerPage } from './pages/JobAnalyzerPage';
 import { CVAnalyzerPage } from './pages/CVAnalyzerPage';
 import { SkillGapReportPage } from './pages/SkillGapReportPage';
 import { RoadmapPage } from './pages/RoadmapPage';
+import { ProgressPage } from './pages/ProgressPage';
 import { LoadingSpinner } from './components/LoadingSpinner';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -45,6 +46,7 @@ export default function App() {
           <Route path="/cv-analyzer" element={<CVAnalyzerPage />} />
           <Route path="/gap-report" element={<SkillGapReportPage />} />
           <Route path="/roadmap" element={<RoadmapPage />} />
+          <Route path="/progress" element={<ProgressPage />} />
         </Route>
 
         {/* Fallback */}
