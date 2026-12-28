@@ -1,12 +1,26 @@
+import { ALL_SKILLS } from './careerData';
+import type { ImageAttachment } from '../utils/cvFileParser';
+import { retrieveRelevantCVChunks } from '../utils/cvFileParser';
+
 const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY || '';
 
-export async function callGemini(prompt: string) {
+export async function callGemini(prompt: string, attachments: ImageAttachment[] = []) {
   if (!GEMINI_API_KEY) {
     throw new Error('Gemini API key is not configured.');
   }
 
   const models = ['gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
   let lastError = 'Gemini API request failed.';
+
+  const parts: any[] = [{ text: prompt }];
+  for (const att of attachments) {
+    parts.push({
+      inlineData: {
+        mimeType: att.mimeType,
+        data: att.data,
+      },
+    });
+  }
 
   for (const model of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -18,7 +32,7 @@ export async function callGemini(prompt: string) {
         'x-goog-api-key': GEMINI_API_KEY,
       },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
+        contents: [{ parts }],
         generationConfig: {
           temperature: 0.2,
           maxOutputTokens: 2048,
@@ -67,29 +81,44 @@ Rules:
   return callGemini(prompt);
 }
 
-export async function directAnalyzeCV(text: string) {
-  const prompt = `You are an expert IT skill analyzer. Read this CV or project description and identify the technical skills demonstrated.
+export async function directAnalyzeCV(text: string, attachments: ImageAttachment[] = []) {
+  const taxonomyNames = ALL_SKILLS.map((s) => s.name).join(', ');
+  const { chunks, totalChunks } = text.trim()
+    ? retrieveRelevantCVChunks(text)
+    : { chunks: [], totalChunks: 0 };
 
-Text:
-${text}
+  const contextBlock =
+    chunks.length > 0
+      ? `Retrieved CV / Project Evidence Chunks (${chunks.length} of ${totalChunks}):\n` +
+        chunks.map((c, idx) => `[Chunk ${idx + 1}] ${c}`).join('\n\n')
+      : 'The student uploaded a CV image or scanned PDF. Read all visible text, skills, projects, tools, and experience from the attached image(s).';
+
+  const prompt = `You are an expert IT skill analyzer using a grounded Retrieval-Augmented approach.
+Analyze ONLY the provided CV evidence (text chunks and/or attached CV image) and map the demonstrated technical skills to our CareerLens skill taxonomy where applicable.
+
+CareerLens Skill Taxonomy (prefer these exact names when matching):
+${taxonomyNames}
+
+${contextBlock}
 
 Return ONLY valid JSON in this exact format, no markdown, no explanation:
 {
+  "extracted_text": "Clean summary of the key technical sections read from the CV/image (2-5 sentences)",
   "skills": [
     {
       "name": "Skill name",
-      "evidence": "Brief sentence explaining what project or usage proved this skill",
+      "evidence": "Cite the exact project, section, or chunk proving this skill",
       "suggested_level": 3
     }
   ]
 }
 
 Rules:
-- suggested_level is 1 to 5 based on depth of practical use in the text
-- Only include genuine technical skills with evidence
-- Return 4 to 8 skills`;
+- suggested_level is 1 to 5 based ONLY on observed practical depth (1=mentioned, 2=basic/coursework, 3=used in a project, 4=advanced/multiple projects, 5=production mastery)
+- Only include genuine technical skills with direct evidence in the CV/image — never invent skills
+- Return 4 to 10 skills`;
 
-  return callGemini(prompt);
+  return callGemini(prompt, attachments);
 }
 
 export async function directGenerateRoadmap(role: string, gaps: any[], studyHours: number) {
