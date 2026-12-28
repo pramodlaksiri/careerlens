@@ -1,6 +1,6 @@
 # CareerLens – Academic-to-Industry Skill Gap Analyzer
 
-> ICT Expo 5.0 Project | AI-Powered Career Readiness Platform for University Students
+> AI-Powered Career Readiness Platform for University Students
 
 CareerLens helps IT students identify the gap between their current skills and industry job requirements, with personalized AI-generated learning roadmaps.
 
